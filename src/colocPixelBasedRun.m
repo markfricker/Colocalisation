@@ -11,7 +11,11 @@ function results = colocPixelBasedRun(ch1, ch2, mask, p)
 % upstream of this function (e.g. by AnalyzER's process module).
 %
 % INPUTS
-%   ch1, ch2 - equal-size 2D numeric intensity images.
+%   ch1, ch2 - equal-size 2D numeric intensity images, or [nY nX nZ]
+%              volumes: every statistic then pools the voxels, and the
+%              randomisation test is colocCostesRandomization3D with
+%              blocks of p.blockSize pixels x p.blockSizeZ sections
+%              (default 1; set it to about the axial PSF FWHM in sections).
 %   mask     - (optional) logical, same size, restricting the pixel
 %              population (e.g. cell boundary). Default: all finite
 %              pixels in both channels.
@@ -113,8 +117,17 @@ end
 results.mandersThreshold1 = T1;
 results.mandersThreshold2 = T2;
 
-[results.randPValue, ~, results.randNullR] = colocCostesRandomization( ...
-    ch1, ch2, mask, p.nIterations, p.blockSize, p.rngSeed);
+if ndims(ch1) == 3
+    % a volume: blocks of blockSize pixels x blockSizeZ sections
+    bz = 1;
+    if isfield(p, 'blockSizeZ') && ~isempty(p.blockSizeZ), bz = p.blockSizeZ; end
+    bz = min(bz, size(ch1, 3));
+    [results.randPValue, ~, results.randNullR] = colocCostesRandomization3D( ...
+        ch1, ch2, mask, p.nIterations, [p.blockSize bz], p.rngSeed);
+else
+    [results.randPValue, ~, results.randNullR] = colocCostesRandomization( ...
+        ch1, ch2, mask, p.nIterations, p.blockSize, p.rngSeed);
+end
 
 linIdx = find(mask);
 results.pixelValues   = [double(ch1(linIdx)), double(ch2(linIdx))];
