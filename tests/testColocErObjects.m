@@ -5,8 +5,9 @@ classdef testColocErObjects < matlab.unittest.TestCase
 %
 % COVERAGE
 %   ER objects: per-cell connected pieces, cisternae added to the mask   — 1 test
-%   breakdown: tubule / cisterna / stream areas and partner counts,
+%   breakdown: tubule / cisterna / stream areas (exclusive) and partner counts,
 %   per-cell fractions, re-run at a new threshold, no cisternae -> NaN   — 3 tests
+%   ER bodies: body share of the overlap (body wins over cisterna)       — 1 test
 
     properties (Constant)
         Sz  = [100 100]
@@ -83,18 +84,20 @@ classdef testColocErObjects < matlab.unittest.TestCase
             tol = {'AbsTol', 1e-12};
             tc.verifyEqual(B.overlapArea,          [0.12; 0.30; 0.06; 0], tol{:});
             tc.verifyEqual(B.overlapAreaTubules,   [0.12; 0; 0; 0], tol{:});
-            tc.verifyEqual(B.overlapAreaCisternae, [0; 0.30; 0.06; 0], tol{:});
+            tc.verifyEqual(B.overlapAreaCisternae, [0; 0; 0.06; 0], tol{:}, 'non-stream cisternae only');
             tc.verifyEqual(B.overlapAreaStream,    [0; 0.30; 0; 0], tol{:});
-            tc.verifyEqual(B.nPartnersCisternae,   [0; 1; 1; 0]);
+            tc.verifyEqual(B.overlapAreaTubules + B.overlapAreaCisternae + B.overlapAreaStream, ...
+                B.overlapArea, tol{:}, 'exclusive parts sum to overlapArea');
+            tc.verifyEqual(B.nPartnersCisternae,   [0; 0; 1; 0]);
             tc.verifyEqual(B.nPartnersStream,      [0; 1; 0; 0]);
             tc.verifyEqual(B.maxOverlapPartnerCisternaeSpeedMax, [NaN; 0.8; 0.1; NaN], 'AbsTol', 1e-6);
             A = O(strcmp(O.population, 'A'), :);
             tc.verifyTrue(all(isnan(A.overlapAreaTubules)), 'ER rows get NaN');
             S = sortrows(S, 'cellID');
-            tc.verifyEqual(S.nCisternae, [2; 0]);
+            tc.verifyEqual(S.nCisternae, [1; 0], 'non-stream cisternae');
             tc.verifyEqual(S.nStreams,   [1; 0]);
             tc.verifyEqual(S.fracBOverlappingTubules,   [1/3; 0], tol{:});
-            tc.verifyEqual(S.fracBOverlappingCisternae, [2/3; 0], tol{:});
+            tc.verifyEqual(S.fracBOverlappingCisternae, [1/3; 0], tol{:});
             tc.verifyEqual(S.fracBOverlappingStream,    [1/3; 0], tol{:});
         end
 
@@ -108,8 +111,10 @@ classdef testColocErObjects < matlab.unittest.TestCase
             tc.verifyEqual(width(O2), width(O), 'columns overwritten, not duplicated');
             B = sortrows(O2(strcmp(O2.population, 'B'), :), 'organelleID');
             tc.verifyEqual(B.overlapAreaStream, zeros(4,1));
-            tc.verifyEqual(B.overlapAreaCisternae, [0; 0.30; 0.06; 0], 'AbsTol', 1e-12, 'threshold-free columns unchanged');
+            tc.verifyEqual(B.overlapAreaCisternae, [0; 0.30; 0.06; 0], 'AbsTol', 1e-12, 'no streams: all cisternae are non-stream');
+            tc.verifyEqual(B.overlapAreaTubules, [0.12; 0; 0; 0], 'AbsTol', 1e-12, 'threshold-free column unchanged');
             tc.verifyEqual(sortrows(S2, 'cellID').nStreams, [0; 0]);
+            tc.verifyEqual(sortrows(S2, 'cellID').nCisternae, [2; 0]);
             tc.verifyNotEmpty(erMask);
         end
 
@@ -119,6 +124,39 @@ classdef testColocErObjects < matlab.unittest.TestCase
             tc.verifyTrue(all(isnan(B.overlapAreaTubules)));
             tc.verifyTrue(all(isnan(B.overlapAreaStream)));
             tc.verifyTrue(all(isnan(S.fracBOverlappingCisternae)));
+            tc.verifyTrue(all(isnan(B.overlapAreaBodies)), 'no ER bodies given -> NaN');
+            tc.verifyTrue(all(isnan(S.nBodies)));
+        end
+
+        function testBodiesBreakdown(tc)
+            % body 1 widens the tubule under organelle 1; body 2 lies inside
+            % cisterna 1 under organelle 3 (counts as body, not cisterna)
+            [erMask, cellID, cs, ms] = testColocErObjects.scene();
+            r = @testColocErObjects.rect;
+            bodies = false(testColocErObjects.Sz);
+            bodies(r(29:32, 22:24)) = true;
+            bodies(r(11:12, 12:13)) = true;
+            A = colocErObjects(erMask | bodies, cellID, 1, cs);
+            opts = struct('kNearest', 0);
+            opts.statsB = ms;
+            [O, ~, S] = colocObjectOverlap(A, cellID, 1, 2, testColocErObjects.Cal, 0, 0, 'x', opts);
+            cisObj = colocCisternaeObjects(cs, 'all', 0.5);
+            [O, S] = colocErOverlapBreakdown(O, S, ms, 2, cisObj, 1, cellID, testColocErObjects.Cal, bodies);
+            B = sortrows(O{1}(strcmp(O{1}.population, 'B'), :), 'organelleID');
+            tol = {'AbsTol', 1e-12};
+            tc.verifyEqual(B.overlapArea,          [0.18; 0.30; 0.06; 0], tol{:});
+            tc.verifyEqual(B.overlapAreaBodies,    [0.12; 0; 0.04; 0], tol{:});
+            tc.verifyEqual(B.overlapAreaTubules,   [0.06; 0; 0; 0], tol{:});
+            tc.verifyEqual(B.overlapAreaCisternae, [0; 0; 0.02; 0], tol{:});
+            tc.verifyEqual(B.overlapAreaStream,    [0; 0.30; 0; 0], tol{:});
+            tc.verifyEqual(B.overlapAreaTubules + B.overlapAreaCisternae + B.overlapAreaStream + B.overlapAreaBodies, ...
+                B.overlapArea, tol{:}, 'tubules + cisternae + streams + bodies = overlapArea');
+            tc.verifyEqual(B.nPartnersBodies, [1; 0; 1; 0]);
+            tc.verifyEqual(B.nPartnersCisternae, [0; 0; 1; 0], 'cisterna still counted through its off-body pixels');
+            S = sortrows(S{1}, 'cellID');
+            tc.verifyEqual(S.nBodies, [2; 0]);
+            tc.verifyEqual(S.fracBOverlappingBodies, [2/3; 0], tol{:});
+            tc.verifyEqual(S.fracBOverlappingTubules, [1/3; 0], tol{:});
         end
     end
 end
