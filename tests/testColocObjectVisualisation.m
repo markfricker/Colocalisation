@@ -69,6 +69,20 @@ classdef testColocObjectVisualisation < matlab.unittest.TestCase
             tc.verifyEqual(sort(squeeze(segs(3,1,:)))', sort([0.2 hypot(15,15)*0.1]), 'AbsTol', 1e-9);
         end
 
+        function testLinksIncludeContacts(tc)
+            % includeContacts: the overlapping objects come back as
+            % zero-length segments (distance 0) for the overlay's markers
+            [~, ~, O] = testColocObjectVisualisation.runLayout();
+            L = colocObjectLinks(O, 'B', true);
+            L = L{1};
+            segs = reshape(L(2:end,:)', 3, 3, []);
+            tc.verifyEqual(size(segs, 3), 4);             % O1..O4
+            d = squeeze(segs(3,1,:));
+            contact = d == 0;
+            tc.verifyEqual(nnz(contact), 2);              % O1, O2
+            tc.verifyEqual(segs(1:2,1,contact), segs(1:2,2,contact), 'start = end');
+        end
+
         function testClassImageColours(tc)
             [cis, org, O] = testColocObjectVisualisation.runLayout();
             rgb = colocObjectClassImage(O, cis, org, 1, 2, testColocObjectVisualisation.Sz);
